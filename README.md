@@ -102,15 +102,50 @@ stabilising pass then removes the remaining flicker on fine detail.
 
 ## Important limitations
 
-- **Encrypted commercial Blu-rays:** Most retail Blu-rays use AACS or BD+ copy protection.
-  DiscPlayer plays unencrypted Blu-rays, discs you burned yourself, ISOs and BDMV folders. It does
-  **not** include any decryption keys. For a retail disc you have to provide the libaacs library and
-  a key database yourself, if that is legal where you live. The other option is to back the disc up
-  first with a tool such as MakeMKV.
+- **Encrypted commercial Blu-rays:** Most shop-bought Blu-rays are AACS or BD+ encrypted.
+  DiscPlayer includes **no** decryption keys or decryption libraries. You supply them yourself in
+  the Keys folder (see the next section).
 - **Disc menus:** The playback engine (libmpv) plays titles directly. Interactive DVD and Blu-ray menus
   are not shown, so use the **Title** box instead.
 - **Real QTGMC mode** needs 64-bit VapourSynth, Python, `havsfunc` and its plugins (mvtools,
   znedi3/nnedi3, fmtconv, and so on). If they are missing, the app goes back to QTGMC-style mode.
+
+## Keys folder (for encrypted Blu-rays)
+
+![The Keys window shows which decryption files are present and which are missing](docs/images/keys-window.png)
+
+*Mock-up of the Keys window.*
+
+When DiscPlayer starts, it creates a **`Keys`** folder next to `DiscPlayer.exe`. If that location
+can't be written to, for example inside Program Files, the folder goes in
+`%APPDATA%\DiscPlayer\Keys` instead. Put your own files in it:
+
+| File | Needed for |
+|---|---|
+| `libaacs.dll` (64-bit) | AACS-encrypted Blu-rays |
+| `KEYDB.cfg` | AACS-encrypted Blu-rays (the key database) |
+| `libbdplus.dll` (64-bit) | Optional, only for BD+ discs |
+| `bdplus\` folder | Optional, only for BD+ discs |
+
+How DiscPlayer handles the folder:
+
+- **The 🔑 button in the toolbar shows the status.** It is green (**🔑 Keys ✓**) when `libaacs.dll`
+  and `KEYDB.cfg` are both present, and amber (**🔑 No keys**) when the folder is empty or missing
+  one of them.
+- **Clicking the button opens the Keys window.** It shows the folder path, lists each file as found
+  or missing, and gives the number of disc entries in `KEYDB.cfg` and the date it was last updated.
+  It also has **Open Keys folder** and **Check again** buttons.
+- **The folder is watched while the app runs.** Adding, replacing or deleting a file updates the
+  status straight away, with no restart.
+- **The app sets up libbluray to use your files.** It points libbluray at `libaacs.dll` and
+  `libbdplus.dll` in the folder. It also copies `KEYDB.cfg` to `%APPDATA%\aacs\` and the `bdplus\`
+  data to `%APPDATA%\bdplus\`, which is where those libraries look. A file is copied only when the
+  Keys-folder copy is newer.
+- **Messages say when keys are missing.** When a Blu-ray is inserted and the keys are missing, the
+  status bar says so. If a Blu-ray fails to play, the error message says which key files are missing.
+
+DVDs, unencrypted Blu-rays, ISO images and BDMV folders play without anything in this folder. Only
+use keys that you are legally allowed to use where you live.
 
 ## Building
 
@@ -120,7 +155,44 @@ Every push to `main` runs `.github/workflows/build.yml` on a Windows machine. It
 builds a single self-contained `DiscPlayer.exe`, and publishes it as a new
 [Release](https://github.com/johndavey5/DiscPlayer-for-Windows/releases). This takes about 3 minutes.
 
-### Building locally on Windows
+### Keys folder (for encrypted Blu-rays)
+
+![The Keys window shows which decryption files are present and which are missing](docs/images/keys-window.png)
+
+*Mock-up of the Keys window.*
+
+When DiscPlayer starts, it creates a **`Keys`** folder next to `DiscPlayer.exe`. If that location
+can't be written to, for example inside Program Files, the folder goes in
+`%APPDATA%\DiscPlayer\Keys` instead. Put your own files in it:
+
+| File | Needed for |
+|---|---|
+| `libaacs.dll` (64-bit) | AACS-encrypted Blu-rays |
+| `KEYDB.cfg` | AACS-encrypted Blu-rays (the key database) |
+| `libbdplus.dll` (64-bit) | Optional, only for BD+ discs |
+| `bdplus\` folder | Optional, only for BD+ discs |
+
+How DiscPlayer handles the folder:
+
+- **The 🔑 button in the toolbar shows the status.** It is green (**🔑 Keys ✓**) when `libaacs.dll`
+  and `KEYDB.cfg` are both present, and amber (**🔑 No keys**) when the folder is empty or missing
+  one of them.
+- **Clicking the button opens the Keys window.** It shows the folder path, lists each file as found
+  or missing, and gives the number of disc entries in `KEYDB.cfg` and the date it was last updated.
+  It also has **Open Keys folder** and **Check again** buttons.
+- **The folder is watched while the app runs.** Adding, replacing or deleting a file updates the
+  status straight away, with no restart.
+- **The app sets up libbluray to use your files.** It points libbluray at `libaacs.dll` and
+  `libbdplus.dll` in the folder. It also copies `KEYDB.cfg` to `%APPDATA%\aacs\` and the `bdplus\`
+  data to `%APPDATA%\bdplus\`, which is where those libraries look. A file is copied only when the
+  Keys-folder copy is newer.
+- **Messages say when keys are missing.** When a Blu-ray is inserted and the keys are missing, the
+  status bar says so. If a Blu-ray fails to play, the error message says which key files are missing.
+
+DVDs, unencrypted Blu-rays, ISO images and BDMV folders play without anything in this folder. Only
+use keys that you are legally allowed to use where you live.
+
+## Building locally on Windows
 
 ```powershell
 winget install Microsoft.DotNet.SDK.8

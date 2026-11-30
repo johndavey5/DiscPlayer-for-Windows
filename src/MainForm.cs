@@ -19,16 +19,19 @@ internal sealed class MainForm : Form
         TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 14f),
         Text = "Insert a Blu-ray or DVD (internal or external USB drive)\r\nthen press ▶ Play Disc"
     };
-    private readonly FlowLayoutPanel _top = new() { Dock = DockStyle.Top, Height = 44, Padding = new Padding(6, 6, 6, 0), BackColor = Panel2, WrapContents = false };
+    private readonly FlowLayoutPanel _top = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 6, 6, 4), BackColor = Panel2, WrapContents = true };
     private readonly Panel _bottom = new() { Dock = DockStyle.Bottom, Height = 84, BackColor = Panel2 };
-    private readonly ComboBox _drives = new() { Width = 300, DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly ComboBox _titles = new() { Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly ComboBox _deint = new() { Width = 330, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _drives = new() { Width = 240, DropDownWidth = 400, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _titles = new() { Width = 100, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _deint = new() { Width = 250, DropDownWidth = 400, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly TrackBar _seek = new() { Minimum = 0, Maximum = 1000, TickStyle = TickStyle.None, Dock = DockStyle.Top, Height = 30 };
     private readonly TrackBar _volume = new() { Minimum = 0, Maximum = 130, TickStyle = TickStyle.None, Width = 120, Value = 100 };
     private readonly Label _time = new() { AutoSize = true, ForeColor = Fg, Font = new Font("Consolas", 10f), Text = "00:00:00 / 00:00:00", Margin = new Padding(10, 8, 10, 0) };
     private readonly Label _status = new() { AutoSize = true, ForeColor = Color.FromArgb(160, 200, 255), Margin = new Padding(10, 8, 0, 0) };
     private readonly Button _playPause;
+    private readonly Button _keysBtn;
+    private FileSystemWatcher? _keysWatcher;
+    private KeysFolder.Status? _keys;
     private readonly System.Windows.Forms.Timer _ui = new() { Interval = 250 };
     private readonly System.Windows.Forms.Timer _drivePoll = new() { Interval = 3000 };
 
@@ -56,14 +59,16 @@ internal sealed class MainForm : Form
         _top.Controls.Add(MakeButton("↻", "Rescan drives", (_, _) => RescanDrives(false), 34));
         _top.Controls.Add(MakeButton("▶ Play Disc", "Play the disc in the selected drive", (_, _) => PlaySelectedDrive(), 100, Accent));
         _top.Controls.Add(MakeButton("⏏ Eject", "Eject the selected drive", (_, _) => EjectSelected(), 70));
-        _top.Controls.Add(MakeButton("Open ISO / Folder…", "Play a Blu-ray/DVD ISO image, BDMV or VIDEO_TS folder", (_, _) => OpenIsoOrFolder(), 140));
+        _top.Controls.Add(MakeButton("Open ISO…", "Play a Blu-ray/DVD ISO image, BDMV or VIDEO_TS folder", (_, _) => OpenIsoOrFolder(), 90));
         _top.Controls.Add(MakeLabel("  Title:"));
         StyleCombo(_titles); _top.Controls.Add(_titles);
         _top.Controls.Add(MakeLabel("  Deinterlace:"));
         StyleCombo(_deint); _top.Controls.Add(_deint);
         foreach (var m in Deinterlace.Modes) _deint.Items.Add(m.Name);
         _deint.SelectedIndex = Math.Max(0, Array.FindIndex(Deinterlace.Modes, m => m.Mode == _settings.Deinterlace));
-        _top.Controls.Add(MakeButton("⚙", "Deinterlacer & playback options", (s, _) => ShowOptionsMenu((Control)s!), 34));
+        _top.Controls.Add(MakeButton("\u2699", "Deinterlacer & playback options", (s, _) => ShowOptionsMenu((Control)s!), 34));
+        _keysBtn = MakeButton("\U0001F511 Keys", "Blu-ray decryption keys folder", (_, _) => ShowKeysDialog(), 110);
+        _top.Controls.Add(_keysBtn);
 
         // ---------- bottom bar ----------
         _seek.BackColor = Panel2;
@@ -103,7 +108,7 @@ internal sealed class MainForm : Form
         _ui.Tick += (_, _) => UiTick();
         _drivePoll.Tick += (_, _) => RescanDrives(true);
         Shown += OnShownInit;
-        FormClosing += (_, _) => { _settings.Save(); _ui.Stop(); _drivePoll.Stop(); _mpv?.Dispose(); _mpv = null; };
+        FormClosing += (_, _) => { _keysWatcher?.Dispose(); _settings.Save(); _ui.Stop(); _drivePoll.Stop(); _mpv?.Dispose(); _mpv = null; };
         AllowDrop = true;
         DragEnter += (_, e) => { if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true) e.Effect = DragDropEffects.Copy; };
         DragDrop += (_, e) => { if (e.Data?.GetData(DataFormats.FileDrop) is string[] f && f.Length > 0) PlayPath(f[0]); };
@@ -112,6 +117,10 @@ internal sealed class MainForm : Form
     // =====================================================================
     private void OnShownInit(object? sender, EventArgs e)
     {
+        // Set up the Keys folder before libmpv/libbluray load, so they can find libaacs.
+        KeysFolder.Initialize();
+        RefreshKeys();
+        WatchKeysFolder();
         try
         {
             _mpv = new Mpv(_video.Handle);
@@ -173,7 +182,8 @@ internal sealed class MainForm : Form
                 bool wasReady = _lastReady.TryGetValue(d.Root, out var r) && r;
                 if (background && d.Ready && !wasReady && d.Kind is DiscKind.BluRay or DiscKind.Dvd)
                 {
-                    SetStatus($"{(d.Kind == DiscKind.BluRay ? "Blu-ray" : "DVD")} detected in {d.Root.TrimEnd('\\')}");
+                    SetStatus($"{(d.Kind == DiscKind.BluRay ? "Blu-ray" : "DVD")} detected in {d.Root.TrimEnd('\\')}" +
+                              (d.Kind == DiscKind.BluRay && _keys?.AacsReady != true ? "  \u2022  no decryption keys in Keys folder" : ""));
                     _drives.SelectedItem = d;
                     if (_settings.AutoPlay && IsIdle()) PlayDrive(d);
                 }
@@ -226,6 +236,8 @@ internal sealed class MainForm : Form
         if (device.Length == 2 && device[1] == ':') device += "\\";
         if (kind == DiscKind.BluRay)
         {
+            KeysFolder.SyncKeyFiles();
+            RefreshKeys();
             _mpv.SetProperty("bluray-device", device);
             _mpv.Command("loadfile", "bluray://longest");
         }
@@ -287,6 +299,89 @@ internal sealed class MainForm : Form
 
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
     private static extern int mciSendString(string command, System.Text.StringBuilder? ret, int retLen, IntPtr callback);
+
+    // =====================================================================
+    // Keys folder
+    // =====================================================================
+    private void RefreshKeys()
+    {
+        _keys = KeysFolder.Check();
+        _keysBtn.Text = _keys.AacsReady ? "\U0001F511 Keys \u2713" : "\U0001F511 No keys";
+        _keysBtn.BackColor = _keys.AacsReady ? Color.FromArgb(30, 110, 60) : Color.FromArgb(120, 80, 20);
+    }
+
+    private void WatchKeysFolder()
+    {
+        try
+        {
+            _keysWatcher = new FileSystemWatcher(KeysFolder.Path) { IncludeSubdirectories = true, EnableRaisingEvents = true };
+            FileSystemEventHandler h = (_, _) => { if (IsHandleCreated) BeginInvoke(() => { KeysFolder.SyncKeyFiles(); RefreshKeys(); }); };
+            _keysWatcher.Created += h; _keysWatcher.Changed += h; _keysWatcher.Deleted += h;
+            _keysWatcher.Renamed += (o, e) => h(o, e);
+        }
+        catch { }
+    }
+
+    private static string KeysSummary(KeysFolder.Status k)
+    {
+        if (k.IsEmpty) return "There are no decryption keys in the Keys folder.";
+        var missing = new List<string>();
+        if (!k.HasAacsLib) missing.Add(KeysFolder.AacsLib);
+        if (!k.HasKeyDb) missing.Add(KeysFolder.KeyDb);
+        return missing.Count == 0
+            ? "AACS decryption files found in the Keys folder."
+            : "Keys folder is missing: " + string.Join(", ", missing) + ".";
+    }
+
+    private void ShowKeysDialog()
+    {
+        KeysFolder.SyncKeyFiles();
+        RefreshKeys();
+        using var dlg = new Form
+        {
+            Text = "Blu-ray decryption keys", Width = 640, Height = 420, BackColor = Bg, ForeColor = Fg,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent, Font = Font,
+        };
+        var text = new Label { Dock = DockStyle.Fill, Padding = new Padding(16), Font = new Font("Consolas", 10f) };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8), BackColor = Panel2 };
+
+        void Fill()
+        {
+            var k = KeysFolder.Check();
+            static string Mark(bool ok) => ok ? "\u2714 found" : "\u2716 missing";
+            string db = k.HasKeyDb
+                ? $"\u2714 found ({k.KeyDbEntries:N0} disc entries, updated {k.KeyDbDate:d})"
+                : "\u2716 missing";
+            text.Text =
+                $"Keys folder:\n{KeysFolder.Path}\n\n" +
+                (k.IsEmpty ? "There are no decryption keys in this folder.\n\n" : "") +
+                "Needed for encrypted Blu-rays (AACS):\n" +
+                $"  {KeysFolder.AacsLib,-15} {Mark(k.HasAacsLib)}\n" +
+                $"  {KeysFolder.KeyDb,-15} {db}\n\n" +
+                "Optional, only for BD+ discs:\n" +
+                $"  {KeysFolder.BdplusLib,-15} {Mark(k.HasBdplusLib)}\n" +
+                $"  {KeysFolder.BdplusDir + "\\",-15} {Mark(k.HasBdplusData)}\n\n" +
+                (k.AacsReady ? "Status: ready for AACS-encrypted Blu-rays."
+                             : "Status: DVDs and unencrypted Blu-rays play.\nEncrypted Blu-rays need the files above.");
+            RefreshKeys();
+        }
+        Fill();
+
+        var close = new Button { Text = "Close", Width = 90, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(54, 54, 62), ForeColor = Color.White, DialogResult = DialogResult.OK };
+        var recheck = new Button { Text = "Check again", Width = 110, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(54, 54, 62), ForeColor = Color.White };
+        var open = new Button { Text = "Open Keys folder", Width = 140, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White };
+        recheck.Click += (_, _) => { KeysFolder.SyncKeyFiles(); Fill(); };
+        open.Click += (_, _) =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{KeysFolder.Path}\"") { UseShellExecute = true }); }
+            catch (Exception ex) { MessageBox.Show(dlg, ex.Message, "DiscPlayer"); }
+        };
+        buttons.Controls.Add(close); buttons.Controls.Add(recheck); buttons.Controls.Add(open);
+        dlg.Controls.Add(text); dlg.Controls.Add(buttons);
+        dlg.AcceptButton = close;
+        dlg.ShowDialog(this);
+    }
 
     // =====================================================================
     // Deinterlacing
@@ -452,9 +547,10 @@ internal sealed class MainForm : Form
     private void ShowPlaybackError(int err)
     {
         string extra = _currentKind == DiscKind.BluRay
-            ? "\n\nMost commercial Blu-rays are AACS/BD+ encrypted. DiscPlayer can play unencrypted Blu-rays, " +
-              "your own burned discs, ISO images and BDMV folders. Encrypted discs need the libaacs library and a " +
-              "key database that you supply yourself (see README), or first back the disc up to an unencrypted form with a tool such as MakeMKV."
+            ? "\n\n" + KeysSummary(KeysFolder.Check()) +
+              "\n\nMost shop-bought Blu-rays are encrypted. Put libaacs.dll and KEYDB.cfg in the Keys folder " +
+              "(press the \U0001F511 Keys button to open it). If they are already there, the key database may not " +
+              "contain the keys for this disc yet."
             : _currentKind == DiscKind.Dvd
                 ? "\n\nIf this is a scratched or region-locked DVD, try another drive or check the drive's region setting."
                 : "";

@@ -41,6 +41,8 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item out/DiscPlayer.exe dist/
           Copy-Item README.md dist/
+          New-Item -ItemType Directory dist/Keys | Out-Null
+          Copy-Item docs/Keys-README.txt "dist/Keys/README - put your key files here.txt"
           Compress-Archive -Path dist/* -DestinationPath DiscPlayer-win-x64.zip
           Copy-Item out/DiscPlayer.exe DiscPlayer.exe
 
