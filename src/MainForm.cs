@@ -17,7 +17,8 @@ internal sealed class MainForm : Form
     {
         Dock = DockStyle.Fill, ForeColor = Color.FromArgb(150, 150, 160), BackColor = Color.Black,
         TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 14f),
-        Text = "Insert a Blu-ray or DVD (internal or external USB drive)\r\nthen press ▶ Play Disc"
+        Text = "Insert a Blu-ray or DVD (internal or external USB drive) and press \u25B6 Play Disc\r\n\r\n" +
+               "or press Open to play any video file \u2013 MP4, MKV, AVI, MOV, WMV, WebM, TS\u2026\r\n(you can also drag files onto this window)"
     };
     private readonly FlowLayoutPanel _top = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 6, 6, 4), BackColor = Panel2, WrapContents = true };
     private readonly Panel _bottom = new() { Dock = DockStyle.Bottom, Height = 84, BackColor = Panel2 };
@@ -42,6 +43,14 @@ internal sealed class MainForm : Form
     private FormWindowState _prevState;
     private Dictionary<string, bool> _lastReady = new();
     private DiscKind _currentKind = DiscKind.None;
+    // Video files: the deinterlacer stays on standby until the decoder reports an interlaced frame,
+    // so normal progressive MP4/MKV files are shown untouched (no smoothing, no frame doubling).
+    private bool _interlacedSeen;
+
+    private const string VideoExtensions =
+        "*.mp4;*.m4v;*.mkv;*.webm;*.avi;*.mov;*.wmv;*.asf;*.flv;*.f4v;*.mpg;*.mpeg;*.mpe;*.m2v;*.vob;" +
+        "*.ts;*.m2ts;*.mts;*.tod;*.3gp;*.3g2;*.ogv;*.ogm;*.divx;*.xvid;*.rm;*.rmvb;*.dv;*.mxf;*.y4m;" +
+        "*.hevc;*.h264;*.264;*.265;*.av1;*.ivf;*.nut;*.iso";
 
     public MainForm(string? startupPath)
     {
@@ -59,7 +68,7 @@ internal sealed class MainForm : Form
         _top.Controls.Add(MakeButton("↻", "Rescan drives", (_, _) => RescanDrives(false), 34));
         _top.Controls.Add(MakeButton("▶ Play Disc", "Play the disc in the selected drive", (_, _) => PlaySelectedDrive(), 100, Accent));
         _top.Controls.Add(MakeButton("⏏ Eject", "Eject the selected drive", (_, _) => EjectSelected(), 70));
-        _top.Controls.Add(MakeButton("Open ISO…", "Play a Blu-ray/DVD ISO image, BDMV or VIDEO_TS folder", (_, _) => OpenIsoOrFolder(), 90));
+        _top.Controls.Add(MakeButton("\U0001F4C2 Open \u25BE", "Open video files, a disc image or a disc folder (Ctrl+O)", (s, _) => ShowOpenMenu((Control)s!), 90));
         _top.Controls.Add(MakeLabel("  Title:"));
         StyleCombo(_titles); _top.Controls.Add(_titles);
         _top.Controls.Add(MakeLabel("  Deinterlace:"));
@@ -111,7 +120,7 @@ internal sealed class MainForm : Form
         FormClosing += (_, _) => { _keysWatcher?.Dispose(); _settings.Save(); _ui.Stop(); _drivePoll.Stop(); _mpv?.Dispose(); _mpv = null; };
         AllowDrop = true;
         DragEnter += (_, e) => { if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true) e.Effect = DragDropEffects.Copy; };
-        DragDrop += (_, e) => { if (e.Data?.GetData(DataFormats.FileDrop) is string[] f && f.Length > 0) PlayPath(f[0]); };
+        DragDrop += (_, e) => { if (e.Data?.GetData(DataFormats.FileDrop) is string[] f && f.Length > 0) PlayPaths(f); };
     }
 
     // =====================================================================
@@ -222,8 +231,8 @@ internal sealed class MainForm : Form
         if (kind == DiscKind.Other)
         {
             // Data disc - let the user pick a video file from it.
-            using var ofd = new OpenFileDialog { InitialDirectory = d.Root, Filter = "Video files|*.mkv;*.mp4;*.avi;*.m2ts;*.ts;*.vob;*.mpg;*.iso|All files|*.*" };
-            if (ofd.ShowDialog(this) == DialogResult.OK) PlayPath(ofd.FileName);
+            using var ofd = new OpenFileDialog { InitialDirectory = d.Root, Filter = "Video files|" + VideoExtensions + "|All files|*.*", Multiselect = true };
+            if (ofd.ShowDialog(this) == DialogResult.OK) PlayPaths(ofd.FileNames);
             return;
         }
         PlayDisc(kind, d.Root, d.Label);
@@ -252,39 +261,88 @@ internal sealed class MainForm : Form
         SetStatus($"Opening {(kind == DiscKind.BluRay ? "Blu-ray" : "DVD")}…");
     }
 
-    private void PlayPath(string path)
+    private void PlayPath(string path) => PlayPaths(new[] { path });
+
+    /// <summary>Plays one or more paths. Disc images / disc folders play as discs; anything else
+    /// (MP4, MKV, AVI, …) goes to mpv as a playlist in the order given.</summary>
+    private void PlayPaths(IReadOnlyList<string> paths)
     {
-        if (_mpv == null) return;
-        var kind = DiscDetector.ClassifyPath(path);
-        string name = Path.GetFileName(path.TrimEnd('\\', '/'));
+        if (_mpv == null || paths.Count == 0) return;
+        string first = paths[0];
+        var kind = DiscDetector.ClassifyPath(first);
+        string name = Path.GetFileName(first.TrimEnd('\\', '/'));
         if (kind is DiscKind.BluRay or DiscKind.Dvd)
         {
-            string dev = path;
-            if (Directory.Exists(path) && (name.Equals("BDMV", StringComparison.OrdinalIgnoreCase)))
-                dev = Path.GetDirectoryName(path.TrimEnd('\\', '/')) ?? path;
+            string dev = first;
+            if (Directory.Exists(first) && (name.Equals("BDMV", StringComparison.OrdinalIgnoreCase)))
+                dev = Path.GetDirectoryName(first.TrimEnd('\\', '/')) ?? first;
             PlayDisc(kind, dev, name);
+            return;
         }
-        else
+
+        // A plain folder: play every video file in it, sorted by name.
+        var files = new List<string>();
+        foreach (var p in paths)
         {
-            _currentKind = DiscKind.Other;
-            _mpv.Command("loadfile", path);
-            _splash.Visible = false;
-            Text = "DiscPlayer – " + name;
+            if (Directory.Exists(p))
+                files.AddRange(Directory.EnumerateFiles(p).Where(IsVideoFile).OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase));
+            else files.Add(p);
         }
+        if (files.Count == 0) { SetStatus("No video files found."); return; }
+
+        _currentKind = DiscKind.Other;
+        _interlacedSeen = false;
+        _titles.Items.Clear();
+        ApplyDeinterlace();
+        _mpv.Command("loadfile", files[0], "replace");
+        for (int i = 1; i < files.Count; i++) _mpv.Command("loadfile", files[i], "append");
+        _splash.Visible = false;
+        Text = "DiscPlayer \u2013 " + Path.GetFileName(files[0]) + (files.Count > 1 ? $"  (+{files.Count - 1} more)" : "");
     }
 
-    private void OpenIsoOrFolder()
+    private static readonly HashSet<string> VideoExtSet = VideoExtensions.Split(';')
+        .Select(e => e.TrimStart('*').ToLowerInvariant()).Where(e => e != ".iso").ToHashSet();
+
+    private static bool IsVideoFile(string f) => VideoExtSet.Contains(Path.GetExtension(f).ToLowerInvariant());
+
+    private void ShowOpenMenu(Control anchor)
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Video file(s)\u2026   Ctrl+O", null, (_, _) => OpenVideoFiles());
+        menu.Items.Add("Folder of videos\u2026", null, (_, _) => OpenFolder("Choose a folder of video files"));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Blu-ray / DVD disc image (.iso)\u2026", null, (_, _) =>
+        {
+            using var ofd = new OpenFileDialog { Title = "Open a Blu-ray or DVD image", Filter = "Disc images|*.iso|All files|*.*" };
+            if (ofd.ShowDialog(this) == DialogResult.OK) PlayPath(ofd.FileName);
+        });
+        menu.Items.Add("Blu-ray / DVD folder (BDMV or VIDEO_TS)\u2026", null, (_, _) => OpenFolder("Choose a Blu-ray (BDMV) or DVD (VIDEO_TS) folder"));
+        menu.Items.Add(new ToolStripSeparator());
+        var sub = menu.Items.Add("Load subtitle file\u2026", null, (_, _) => LoadSubtitleFile());
+        sub.Enabled = !IsIdle();
+        menu.Show(anchor, new Point(0, anchor.Height));
+    }
+
+    private void OpenVideoFiles()
     {
         using var ofd = new OpenFileDialog
         {
-            Title = "Open Blu-ray / DVD image or video",
-            Filter = "Disc images & video|*.iso;*.mkv;*.m2ts;*.vob;*.mpg;*.ts;*.mp4|All files|*.*",
+            Title = "Open video files", Multiselect = true,
+            Filter = "Video files|" + VideoExtensions + "|All files|*.*",
         };
-        var res = ofd.ShowDialog(this);
-        if (res == DialogResult.OK) { PlayPath(ofd.FileName); return; }
+        if (ofd.ShowDialog(this) == DialogResult.OK) PlayPaths(ofd.FileNames);
+    }
 
-        using var fbd = new FolderBrowserDialog { Description = "Or choose a Blu-ray (BDMV) or DVD (VIDEO_TS) folder" };
+    private void OpenFolder(string description)
+    {
+        using var fbd = new FolderBrowserDialog { Description = description, UseDescriptionForTitle = true };
         if (fbd.ShowDialog(this) == DialogResult.OK) PlayPath(fbd.SelectedPath);
+    }
+
+    private void LoadSubtitleFile()
+    {
+        using var ofd = new OpenFileDialog { Title = "Load subtitles", Filter = "Subtitles|*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.sup|All files|*.*" };
+        if (ofd.ShowDialog(this) == DialogResult.OK) _mpv?.Command("sub-add", ofd.FileName, "select");
     }
 
     private void EjectSelected()
@@ -401,6 +459,17 @@ internal sealed class MainForm : Form
                 return;
             }
         }
+        // Video files start with the deinterlacer on standby: progressive video (most MP4/MKV files)
+        // is shown untouched. UiTick switches it on as soon as an interlaced frame is decoded.
+        bool standby = _currentKind == DiscKind.Other && !_interlacedSeen && !_settings.ForceDeinterlace;
+        if (standby || _settings.Deinterlace == DeintMode.Off)
+        {
+            _mpv.SetProperty("deinterlace", "no");
+            _mpv.SetProperty("vf", "");
+            if (standby && _settings.Deinterlace != DeintMode.Off) SetStatus("Deinterlace: standby (turns on automatically for interlaced video)");
+            else SetStatus("Deinterlace: off");
+            return;
+        }
         string chain = Deinterlace.BuildFilterChain(_settings.Deinterlace, _settings.FieldOrder,
             _settings.ForceDeinterlace);
         // turn off mpv's own (yadif) deinterlacer so it never doubles up with ours
@@ -480,7 +549,7 @@ internal sealed class MainForm : Form
         var help = new ToolStripMenuItem("Keyboard shortcuts…");
         help.Click += (_, _) => MessageBox.Show(this,
             "Space  Play/Pause\nF / Enter / double-click  Fullscreen\nEsc  Exit fullscreen\n← / →  Seek 10 s\n↑ / ↓  Volume\n" +
-            "PgUp / PgDn  Previous / next chapter\nA  Next audio track\nS  Next subtitle track\nD  Cycle deinterlace mode\nM  Mute",
+            "PgUp / PgDn  Previous / next chapter\nN / P  Next / previous file\nCtrl+O  Open video files\nA  Next audio track\nS  Next subtitle track\nD  Cycle deinterlace mode\nM  Mute",
             "Shortcuts");
         menu.Items.Add(help);
         menu.Show(anchor, new Point(0, anchor.Height));
@@ -495,6 +564,8 @@ internal sealed class MainForm : Form
         var menu = new ContextMenuStrip();
         if (type == "sub")
         {
+            menu.Items.Add("Load subtitle file\u2026", null, (_, _) => LoadSubtitleFile());
+            menu.Items.Add(new ToolStripSeparator());
             var off = new ToolStripMenuItem("Off") { Checked = _mpv.GetProperty("sid") == "no" };
             off.Click += (_, _) => _mpv.SetProperty("sid", "no");
             menu.Items.Add(off);
@@ -543,11 +614,23 @@ internal sealed class MainForm : Form
         if (_mpv == null) return;
         foreach (var (id, err, reason, msg) in _mpv.PollEvents())
         {
-            if (id == Mpv.EventFileLoaded)
+            if (id == Mpv.EventStartFile && _currentKind == DiscKind.Other && _interlacedSeen)
+            {
+                // next file in a playlist: go back to standby until we know it is interlaced
+                _interlacedSeen = false;
+                ApplyDeinterlace();
+            }
+            else if (id == Mpv.EventFileLoaded)
             {
                 PopulateTitles();
                 string res = $"{_mpv.GetProperty("width")}x{_mpv.GetProperty("height")}";
-                SetStatus($"Playing {res}  •  {Deinterlace.Modes[_deint.SelectedIndex].Name.Split("  [")[0]}");
+                string deint = _currentKind == DiscKind.Other && !_interlacedSeen && !_settings.ForceDeinterlace
+                    ? "progressive (no deinterlacing needed)"
+                    : Deinterlace.Modes[_deint.SelectedIndex].Name.Split("  [")[0];
+                string codec = _mpv.GetProperty("video-format") ?? "";
+                SetStatus($"Playing {res} {codec.ToUpperInvariant()}  \u2022  {deint}");
+                if (_currentKind == DiscKind.Other)
+                    Text = "DiscPlayer \u2013 " + (_mpv.GetProperty("media-title") ?? _mpv.GetProperty("filename") ?? "");
             }
             else if (id == Mpv.EventEndFile && reason == Mpv.EndReasonError)
             {
@@ -557,6 +640,16 @@ internal sealed class MainForm : Form
             {
                 ToggleFullscreen();
             }
+        }
+
+        // Standby check for video files: the decoder marks interlaced frames. While no filter is
+        // active, video-frame-info shows those flags, so switch the deinterlacer on when one appears.
+        if (_currentKind == DiscKind.Other && !_interlacedSeen && _settings.Deinterlace != DeintMode.Off &&
+            _mpv.GetProperty("video-frame-info/interlaced") == "yes")
+        {
+            _interlacedSeen = true;
+            ApplyDeinterlace();
+            SetStatus("Interlaced video detected  \u2022  " + Deinterlace.Modes[_deint.SelectedIndex].Name.Split("  [")[0]);
         }
 
         double pos = _mpv.GetDouble("time-pos") ?? 0;
@@ -646,6 +739,9 @@ internal sealed class MainForm : Form
             case Keys.A: _mpv?.Command("cycle", "audio"); return true;
             case Keys.S: _mpv?.Command("cycle", "sub"); return true;
             case Keys.M: _mpv?.Command("cycle", "mute"); return true;
+            case Keys.Control | Keys.O: OpenVideoFiles(); return true;
+            case Keys.N: _mpv?.Command("playlist-next"); return true;
+            case Keys.P: _mpv?.Command("playlist-prev"); return true;
             case Keys.D: _deint.SelectedIndex = (_deint.SelectedIndex + 1) % _deint.Items.Count; return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);

@@ -55,6 +55,9 @@ internal sealed class Mpv : IDisposable
         SetOption("cache", "yes");
         SetOption("demuxer-max-bytes", "150MiB");
         SetOption("alang", "eng,en");
+        SetOption("sub-auto", "fuzzy");          // load "film.en.srt" etc. next to a video file automatically
+        SetOption("audio-file-auto", "fuzzy");
+        SetOption("hr-seek", "yes");             // exact seeking in MP4/MKV files
         SetOption("slang", "eng,en");
         SetOption("terminal", "no");
         int r = mpv_initialize(_ctx);

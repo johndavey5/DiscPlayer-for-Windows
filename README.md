@@ -28,8 +28,18 @@ engine are built into the exe.
   also checks every 3 seconds). It can start playing a newly inserted disc automatically.
 - **Recognises the disc type.** A disc with `BDMV` is played as a Blu-ray (`bluray://`). A disc with
   `VIDEO_TS` is played as a DVD (`dvd://`). For a data disc you pick a video file from it.
-- It also opens **ISO images**, **BDMV folders** and **VIDEO_TS folders**. You can drag and drop them
-  onto the window too.
+- **Plays ordinary video files:** MP4, MKV, AVI, MOV, WMV, WebM, FLV, MPG, TS/M2TS, 3GP, OGV and
+  more, using the same engine as the mpv player. Use **📂 Open ▾ → Video file(s)…** (Ctrl+O). Pick
+  several files, or a whole folder, to play them in order as a playlist; press N and P for the next
+  and previous file. You can also drag files onto the window, or right-click a video in Explorer and
+  choose **Open with → DiscPlayer**.
+- **Subtitles for files:** a `.srt`/`.ass` file with the same name as the video loads automatically.
+  To load one yourself, use **Subtitles → Load subtitle file…**.
+- **Smart deinterlacing for files:** normal (progressive) videos such as phone, camera and download
+  MP4s play untouched, with no smoothing and no frame doubling. If a file is interlaced (TV
+  recordings, camcorder `.mts`, `.vob` rips), the deinterlacer switches on by itself when the first
+  interlaced frame appears.
+- It also opens **ISO images**, **BDMV folders** and **VIDEO_TS folders** from the same Open menu.
 - **Title selector:** it starts on the longest title (the main movie). There are also chapter skip,
   audio track and subtitle menus, a seek bar, volume, fullscreen and eject.
 - **Deinterlacing modes** (choose from the toolbar; press `D` to cycle through them):
@@ -78,7 +88,8 @@ stabilising pass then removes the remaining flicker on fine detail.
 
 ## Using the app
 
-1. Connect your USB Blu-ray/DVD drive, if you have one, and start `DiscPlayer.exe`.
+1. Connect your USB Blu-ray/DVD drive, if you have one, and start `DiscPlayer.exe`. To watch a
+   video file instead, press **📂 Open ▾ → Video file(s)…** or drag the file onto the window.
 2. Insert a disc. The drive box shows its type, for example `F:  Blu-ray – MY_FILM`. With
    auto-play on (the default), it starts by itself. Otherwise press **▶ Play Disc**.
 3. Choose a different title from the **Title** box. Use **Audio** and **Subtitles** to change
@@ -93,6 +104,8 @@ stabilising pass then removes the remaining flicker on fine detail.
 |---|---|
 | Space / right-click | Play or pause |
 | F / Enter / double-click | Fullscreen (Esc to leave it) |
+| Ctrl+O | Open video files |
+| N / P | Next / previous file |
 | ← → | Seek 10 seconds |
 | ↑ ↓ / mouse wheel | Volume |
 | PgUp / PgDn | Previous / next chapter |
