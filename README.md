@@ -39,11 +39,11 @@ engine are built into the exe.
 | **QTGMC-style** *(default)* | `bwdif` at field rate (50/60 fps, motion adaptive, rebuilds the missing lines) followed by a temporal-only `hqdn3d` that removes line twitter and shimmer. |
 | Edge-directed | `estdif` (edge slope tracing) at field rate, plus the same anti-shimmer pass. |
 | bwdif 2x | Plain field-rate bwdif. |
-| Real QTGMC | Runs the actual QTGMC (havsfunc) through VapourSynth. This needs a separate install (see below). |
+| Real QTGMC | Runs the actual QTGMC (QTempGaussMC) through VapourSynth. Install it with one click from the ⚙ menu (see below). |
 | Off | For progressive / film discs. |
 
   The ⚙ menu has a field-order setting (Auto/TFF/BFF), "force deinterlace" for discs that are flagged
-  wrongly, the QTGMC preset, aspect ratio and the auto-play option.
+  wrongly, **Real QTGMC: Install all**, aspect ratio and the auto-play option.
 
 ### Why the picture doesn't bounce
 
@@ -107,8 +107,28 @@ stabilising pass then removes the remaining flicker on fine detail.
   the Keys folder (see the next section).
 - **Disc menus:** The playback engine (libmpv) plays titles directly. Interactive DVD and Blu-ray menus
   are not shown, so use the **Title** box instead.
-- **Real QTGMC mode** needs 64-bit VapourSynth, Python, `havsfunc` and its plugins (mvtools,
-  znedi3/nnedi3, fmtconv, and so on). If they are missing, the app goes back to QTGMC-style mode.
+- **Real QTGMC is slow.** It is CPU-heavy, which is fine for DVDs. On 1080i Blu-rays it needs a fast
+  CPU to keep up; if playback stutters, switch back to QTGMC-style mode.
+
+## Real QTGMC: one-click install
+
+Open **⚙ → Real QTGMC: Install all…** and press **Install all**. A window shows a progress bar and
+a log while DiscPlayer does the following:
+
+1. It installs the Microsoft Visual C++ runtime, but only if Windows doesn't have it yet. Windows
+   asks you to approve this step.
+2. It downloads a private copy of **Python 3.13**, from the official `python` package on NuGet.
+3. It uses pip to install **VapourSynth** and **QTGMC** (`QTempGaussMC` from
+   [vsjetpack](https://pypi.org/project/vsjetpack/)). It also installs the plugins QTGMC uses:
+   mvtools/mvutensils, znedi3, zsmooth, resize2, bwdif, fmtconv, akarin and vszip. Only ready-made
+   Windows packages are used, so nothing has to be compiled.
+4. It test-runs QTGMC on a small blank test clip.
+5. It switches the Deinterlace box to **Real QTGMC**.
+
+The download is about 130 MB and uses about 400 MB of disk space. Everything goes into
+`%LOCALAPPDATA%\DiscPlayer\QTGMC`, so no other Python or VapourSynth on your PC is touched. The
+same window has **Reinstall / update all** and **Remove** buttons. If you choose Real QTGMC in the
+Deinterlace box before it's installed, DiscPlayer offers to install it.
 
 ## Keys folder (for encrypted Blu-rays)
 

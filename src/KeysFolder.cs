@@ -47,9 +47,9 @@ internal static class KeysFolder
 
         // Let Windows find libaacs.dll / libbdplus.dll in the Keys folder.
         SetDllDirectory(Path);
-        PrependToPath(Path);
-        SetEnv("LIBAACS_PATH", System.IO.Path.Combine(Path, AacsLib));
-        SetEnv("LIBBDPLUS_PATH", System.IO.Path.Combine(Path, BdplusLib));
+        NativeEnv.PrependToPath(Path);
+        NativeEnv.Set("LIBAACS_PATH", System.IO.Path.Combine(Path, AacsLib));
+        NativeEnv.Set("LIBBDPLUS_PATH", System.IO.Path.Combine(Path, BdplusLib));
         SyncKeyFiles();
     }
 
@@ -147,31 +147,8 @@ internal static class KeysFolder
             File.Copy(src, dst, true);
     }
 
-    // ---- environment plumbing ----
-    // libbluray reads LIBAACS_PATH with the C runtime's getenv(), which keeps its own copy of
-    // the environment, so set it in Windows and in both C runtimes a MinGW build may use.
-    private static void SetEnv(string name, string value)
-    {
-        Environment.SetEnvironmentVariable(name, value);
-        try { _wputenv_s_ucrt(name, value); } catch { }
-        try { _wputenv_s_msvcrt(name, value); } catch { }
-    }
-
-    private static void PrependToPath(string dir)
-    {
-        string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-        if (!path.Split(';').Contains(dir, StringComparer.OrdinalIgnoreCase))
-            SetEnv("PATH", dir + ";" + path);
-    }
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool SetDllDirectory(string lpPathName);
-
-    [DllImport("ucrtbase.dll", EntryPoint = "_wputenv_s", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int _wputenv_s_ucrt(string name, string value);
-
-    [DllImport("msvcrt.dll", EntryPoint = "_wputenv_s", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int _wputenv_s_msvcrt(string name, string value);
 
     private const string ReadmeText =
 @"DiscPlayer - Keys folder

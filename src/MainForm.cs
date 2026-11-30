@@ -119,6 +119,7 @@ internal sealed class MainForm : Form
     {
         // Set up the Keys folder before libmpv/libbluray load, so they can find libaacs.
         KeysFolder.Initialize();
+        QtgmcInstaller.Activate();   // real QTGMC, if it has been installed
         RefreshKeys();
         WatchKeysFolder();
         try
@@ -389,16 +390,27 @@ internal sealed class MainForm : Form
     private void ApplyDeinterlace()
     {
         if (_mpv == null) return;
+        if (_settings.Deinterlace == DeintMode.QtgmcVapourSynth && !QtgmcInstaller.IsInstalled)
+        {
+            var ask = MessageBox.Show(this, "Real QTGMC is not installed yet.\n\nDownload and install everything it needs now? (about 130 MB)",
+                "DiscPlayer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (ask != DialogResult.Yes || !ShowQtgmcInstaller())
+            {
+                _settings.Deinterlace = DeintMode.QtgmcStyle;
+                _deint.SelectedIndex = 0;
+                return;
+            }
+        }
         string chain = Deinterlace.BuildFilterChain(_settings.Deinterlace, _settings.FieldOrder,
-            _settings.ForceDeinterlace, _settings.QtgmcPreset);
+            _settings.ForceDeinterlace);
         // turn off mpv's own (yadif) deinterlacer so it never doubles up with ours
         _mpv.SetProperty("deinterlace", "no");
         int r = _mpv.SetProperty("vf", chain);
         if (r < 0 && _settings.Deinterlace == DeintMode.QtgmcVapourSynth)
         {
             MessageBox.Show(this,
-                "Real QTGMC needs VapourSynth (64-bit) plus the havsfunc script and its plugins " +
-                "(mvtools, nnedi3/znedi3, fmtconv, etc.) installed.\n\nFalling back to QTGMC-style mode.",
+                "Real QTGMC could not be started. Open \u2699 \u2192 \"Real QTGMC: Install all\" and press " +
+                "\"Reinstall / update all\".\n\nFalling back to QTGMC-style mode.",
                 "DiscPlayer", MessageBoxButtons.OK, MessageBoxIcon.Information);
             _settings.Deinterlace = DeintMode.QtgmcStyle;
             _deint.SelectedIndex = 0;
@@ -407,9 +419,24 @@ internal sealed class MainForm : Form
         if (r < 0)
         {
             // e.g. older FFmpeg without estdif: fall back to bwdif
-            _mpv.SetProperty("vf", Deinterlace.BuildFilterChain(DeintMode.QtgmcStyle, _settings.FieldOrder, _settings.ForceDeinterlace, 0));
+            _mpv.SetProperty("vf", Deinterlace.BuildFilterChain(DeintMode.QtgmcStyle, _settings.FieldOrder, _settings.ForceDeinterlace));
         }
         SetStatus("Deinterlace: " + Deinterlace.Modes[_deint.SelectedIndex].Name.Split("  [")[0]);
+    }
+
+    /// <summary>Opens the one-click installer. Returns true if real QTGMC is installed afterwards.</summary>
+    private bool ShowQtgmcInstaller()
+    {
+        using var dlg = new QtgmcInstallDialog();
+        dlg.ShowDialog(this);
+        if (dlg.Installed)
+        {
+            _settings.Deinterlace = DeintMode.QtgmcVapourSynth;
+            int idx = Array.FindIndex(Deinterlace.Modes, m => m.Mode == DeintMode.QtgmcVapourSynth);
+            if (_deint.SelectedIndex != idx) _deint.SelectedIndex = idx;   // triggers ApplyDeinterlace
+            else ApplyDeinterlace();
+        }
+        return QtgmcInstaller.IsInstalled;
     }
 
     private void ShowOptionsMenu(Control anchor)
@@ -429,15 +456,12 @@ internal sealed class MainForm : Form
         force.Click += (_, _) => { _settings.ForceDeinterlace = !_settings.ForceDeinterlace; ApplyDeinterlace(); };
         menu.Items.Add(force);
 
-        var preset = new ToolStripMenuItem("Real QTGMC preset");
-        for (int i = 0; i < Deinterlace.QtgmcPresets.Length; i++)
-        {
-            int idx = i;
-            var it = new ToolStripMenuItem(Deinterlace.QtgmcPresets[i]) { Checked = _settings.QtgmcPreset == i };
-            it.Click += (_, _) => { _settings.QtgmcPreset = idx; if (_settings.Deinterlace == DeintMode.QtgmcVapourSynth) ApplyDeinterlace(); };
-            preset.DropDownItems.Add(it);
-        }
-        menu.Items.Add(preset);
+        var qtgmc = new ToolStripMenuItem(QtgmcInstaller.IsInstalled
+            ? "Real QTGMC: installed \u2714  (reinstall / remove\u2026)"
+            : "Real QTGMC: Install all\u2026  (one click, about 130 MB)");
+        qtgmc.Font = new Font(qtgmc.Font, FontStyle.Bold);
+        qtgmc.Click += (_, _) => ShowQtgmcInstaller();
+        menu.Items.Add(qtgmc);
         menu.Items.Add(new ToolStripSeparator());
 
         var auto = new ToolStripMenuItem("Auto-play discs when inserted") { Checked = _settings.AutoPlay };
