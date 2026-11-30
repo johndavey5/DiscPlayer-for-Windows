@@ -1,0 +1,7 @@
+bin/
+obj/
+out/
+dist/
+src/native/
+*.7z
+*.zip

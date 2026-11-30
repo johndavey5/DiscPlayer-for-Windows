@@ -1,0 +1,60 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Download libmpv (FFmpeg + libbluray + libdvdnav)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api repos/shinchiro/mpv-winbuild-cmake/releases/latest | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d.*\.7z$' } | Select-Object -First 1
+          if (-not $asset) { throw "libmpv dev build not found in latest shinchiro release" }
+          Write-Host "Using $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile libmpv.7z
+          7z e libmpv.7z libmpv-2.dll -osrc/native -y
+          if (-not (Test-Path src/native/libmpv-2.dll)) { throw "libmpv-2.dll missing" }
+
+      - name: Publish single-file exe
+        run: dotnet publish src/DiscPlayer.csproj -c Release -o out
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item out/DiscPlayer.exe dist/
+          Copy-Item README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath DiscPlayer-win-x64.zip
+          Copy-Item out/DiscPlayer.exe DiscPlayer.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiscPlayer-win-x64
+          path: DiscPlayer-win-x64.zip
+
+      - name: Publish GitHub Release (download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          name: DiscPlayer ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          make_latest: true
+          files: |
+            DiscPlayer.exe
+            DiscPlayer-win-x64.zip
